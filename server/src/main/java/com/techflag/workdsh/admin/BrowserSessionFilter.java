@@ -20,10 +20,36 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class BrowserSessionFilter extends OncePerRequestFilter {
     public static final String COOKIE_NAME = "workdsh-admin-session";
-    private final String webOrigin;
+    private final Set<String> webOrigins;
 
     public BrowserSessionFilter(@Value("${workdsh.web.origin:http://127.0.0.1:18891}") String webOrigin) {
-        this.webOrigin = webOrigin;
+        this.webOrigins = parseOrigins(webOrigin);
+    }
+
+    /** Accepts a comma-separated allow-list, e.g. several LAN/Tailscale addresses of one deployment. */
+    static Set<String> parseOrigins(String raw) {
+        Set<String> origins = new LinkedHashSet<>();
+        for (String part : raw.split(",")) {
+            String value = part.trim();
+            if (value.isEmpty()) continue;
+            while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
+            origins.add(value);
+        }
+        return Set.copyOf(origins);
+    }
+
+    /**
+     * A write request may come from any address the operator opened the console on, so the
+     * allow-list is extended by the request's own authority. Cross-site requests are still
+     * rejected, and the cookie is SameSite=Strict.
+     */
+    private boolean allowedOrigin(HttpServletRequest request) {
+        String origin = request.getHeader("Origin");
+        if (origin == null || origin.isBlank()) return false;
+        if (webOrigins.contains(origin)) return true;
+        String host = request.getHeader("Host");
+        return host != null && !host.isBlank()
+                && origin.equals(request.getScheme() + "://" + host);
     }
 
     @Override
@@ -40,9 +66,10 @@ public class BrowserSessionFilter extends OncePerRequestFilter {
         boolean browserLogin = path.equals("/api/auth/browser-login");
         if (browserLogin || token != null) {
             String site = request.getHeader("Sec-Fetch-Site");
-            if ("cross-site".equals(site)) { response.sendError(403); return; }
-            if (!isRead(request.getMethod()) && !webOrigin.equals(request.getHeader("Origin"))) {
-                response.sendError(403); return;
+            if ("cross-site".equals(site)) { reject(response, "跨站请求被拒绝"); return; }
+            if (!isRead(request.getMethod()) && !allowedOrigin(request)) {
+                reject(response, "请求来源未被允许（Origin 校验）。请通过 http://<本机地址>:18891 访问，并确认 WORKDSH_ADMIN_WEB_ORIGIN 包含该地址");
+                return;
             }
         }
         if (token == null || request.getHeader("Authorization") != null) {
@@ -65,6 +92,12 @@ public class BrowserSessionFilter extends OncePerRequestFilter {
                 return Collections.enumeration(names);
             }
         }, response);
+    }
+
+    private static void reject(HttpServletResponse response, String message) throws IOException {
+        response.setStatus(403);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"status\":403,\"message\":\"" + message.replace("\"", "'") + "\"}");
     }
 
     private static boolean isRead(String method) { return method.equals("GET") || method.equals("HEAD"); }

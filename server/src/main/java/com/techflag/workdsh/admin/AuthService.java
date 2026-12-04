@@ -66,7 +66,7 @@ public class AuthService {
                 email.trim().toLowerCase());
         if (users.size() != 1 || !Boolean.TRUE.equals(users.get(0).get("active"))
                 || !passwords.matches(password, (String) users.get(0).get("hash"))) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号或密码不正确");
         }
         var u = users.get(0);
         byte[] bytes = new byte[32];
@@ -81,7 +81,7 @@ public class AuthService {
 
     public Actor actor(String bearer) {
         if (bearer == null || !bearer.startsWith("Bearer ") || bearer.length() > 512) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login required");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
         }
         String token = bearer.substring(7);
         var found = db.query("""
@@ -91,7 +91,7 @@ public class AuthService {
                 """, (rs, n) -> new Actor(rs.getString("id"), rs.getString("organization_id"),
                 rs.getString("email"), rs.getString("display_name"), rs.getString("role"),
                 rs.getBoolean("must_change_password")), sha256(token), java.sql.Timestamp.from(Instant.now()));
-        if (found.size() != 1) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login expired");
+        if (found.size() != 1) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "登录已过期，请重新登录");
         return found.get(0);
     }
 

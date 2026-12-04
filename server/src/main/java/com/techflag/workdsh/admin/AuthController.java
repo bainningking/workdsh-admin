@@ -18,7 +18,7 @@ public class AuthController {
     public AuthController(AuthService auth, org.springframework.jdbc.core.JdbcTemplate db, @Value("${workdsh.web.origin:http://127.0.0.1:18891}") String webOrigin) {
         this.auth = auth;
         this.db = db;
-        this.secureCookie = webOrigin.startsWith("https://");
+        this.secureCookie = BrowserSessionFilter.parseOrigins(webOrigin).stream().allMatch(o -> o.startsWith("https://"));
     }
 
     public record Credentials(@NotBlank @Size(max=254) String email, @NotBlank @Size(max=512) String password) {}
