@@ -12,7 +12,7 @@ public class AdminSessionsController {
  public record Detail(List<Message> messages,long nextOffset,boolean hasMore){}
  private final JdbcTemplate db;private final AuthService auth;private final ObjectMapper json;private final MemberController members;
  public AdminSessionsController(JdbcTemplate db,AuthService auth,ObjectMapper json,MemberController members){this.db=db;this.auth=auth;this.json=json;this.members=members;}
- private AuthService.Actor admin(String token){var a=auth.actor(token);auth.requireReady(a);auth.requireAdmin(a);return a;}
+ private AuthService.Actor admin(String token){var a=auth.actor(token);auth.requireReady(a);auth.requirePermission(a,PermissionService.SESSION_VIEW);return a;}
  private JsonNode decode(String value){try{return json.readTree(value);}catch(Exception e){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Malformed session storage");}}
  @GetMapping public List<Summary> list(@RequestHeader(value="Authorization",required=false) String token,@RequestParam(defaultValue="0") int offset,@RequestParam(defaultValue="50") int limit){
   var a=admin(token);if(offset<0||limit<1||limit>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);

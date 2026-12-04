@@ -25,7 +25,12 @@ public class AuthService {
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(12);
     private final SecureRandom random = new SecureRandom();
 
-    public AuthService(JdbcTemplate db) { this.db = db; }
+    private final PermissionService permissions;
+
+    public AuthService(JdbcTemplate db, PermissionService permissions) {
+        this.db = db;
+        this.permissions = permissions;
+    }
 
     public record Actor(String id, String organizationId, String email, String displayName,
                         String role, boolean mustChangePassword) {
@@ -97,6 +102,17 @@ public class AuthService {
 
     public void requireAdmin(Actor actor) {
         if (!actor.admin()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin role required");
+    }
+
+    /** Capability check for the configurable matrix; OWNER always passes. */
+    public void requirePermission(Actor actor, String permission) {
+        if (!permissions.allowed(actor.organizationId(), actor.role(), permission)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色没有该权限：" + permission);
+        }
+    }
+
+    public boolean hasPermission(Actor actor, String permission) {
+        return permissions.allowed(actor.organizationId(), actor.role(), permission);
     }
 
     public void requireReady(Actor actor) {

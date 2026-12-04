@@ -338,7 +338,7 @@ public class ResourceController {
     private AuthService.Actor admin(String token) {
         var actor = auth.actor(token);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.RESOURCE_MANAGE);
         return actor;
     }
 

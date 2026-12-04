@@ -48,7 +48,7 @@ public class MemberController {
     public List<Member> all(@RequestHeader(value="Authorization", required=false) String bearer) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.MEMBER_MANAGE);
         return members(actor.organizationId(), false);
     }
 
@@ -59,7 +59,7 @@ public class MemberController {
                                 @Valid @RequestBody NewMember request) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.MEMBER_MANAGE);
         if (!List.of("ADMIN", "MEMBER").contains(request.role())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid role");
         }
@@ -84,7 +84,7 @@ public class MemberController {
                          @PathVariable String id, @RequestBody UpdateMember change) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.MEMBER_MANAGE);
         Member before = member(actor.organizationId(), id);
         if (before.role().equals("OWNER")) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner cannot be changed here");
@@ -117,7 +117,7 @@ public class MemberController {
                                  @RequestParam(defaultValue="100") int limit) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.AUDIT_VIEW);
         return auditLog.list(actor.organizationId(), action, actorId, from, to, limit).stream()
                 .map(event -> new Audit(event.id(), event.actorId(), event.action(), event.targetId(),
                         event.seq(), event.hash(), event.occurredAt())).toList();
@@ -128,7 +128,7 @@ public class MemberController {
     public AuditService.Verification verifyAudit(@RequestHeader(value="Authorization", required=false) String bearer) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.AUDIT_VIEW);
         return auditLog.verify(actor.organizationId());
     }
 
@@ -136,7 +136,7 @@ public class MemberController {
     public ResponseEntity<String> exportAudit(@RequestHeader(value="Authorization", required=false) String bearer) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
-        auth.requireAdmin(actor);
+        auth.requirePermission(actor, PermissionService.AUDIT_VIEW);
         var names = new java.util.HashMap<String, String>();
         db.query("select id,display_name from members where organization_id=?",
                 rs -> { names.put(rs.getString("id"), rs.getString("display_name")); }, actor.organizationId());

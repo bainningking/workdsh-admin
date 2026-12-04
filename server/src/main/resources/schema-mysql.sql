@@ -256,3 +256,14 @@ alter table audit_events add column prev_hash varchar(64) null;
 alter table audit_events add column hash varchar(64) null;
 
 create unique index audit_events_org_seq on audit_events(organization_id, seq);
+
+-- Per-organization capability overrides for the fixed roles. Absent rows fall
+-- back to the documented defaults, so an upgrade never changes behavior.
+create table if not exists organization_role_permissions (
+ organization_id varchar(36) not null,
+ role varchar(16) not null,
+ permission varchar(48) not null,
+ allowed boolean not null,
+ primary key (organization_id, role, permission),
+ foreign key (organization_id) references organizations(id)
+);
