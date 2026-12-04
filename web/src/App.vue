@@ -2,10 +2,13 @@
 import {computed,onMounted,reactive,ref} from 'vue'
 import {Message,Modal} from '@arco-design/web-vue'
 import {IconApps,IconUserGroup,IconSafe,IconSettings,IconHistory,IconFolder,IconSearch,IconPlus,IconDown,IconMore,IconRefresh,IconExport,IconUser} from '@arco-design/web-vue/es/icon'
-import {api,post,patch} from './api'
+import {api,post,patch,download} from './api'
 import ResourcesPage from './pages/ResourcesPage.vue'
 import DevicesPage from './pages/DevicesPage.vue'
 const me=ref(null),page=ref('members'),busy=ref(false),error=ref(''),members=ref([]),audits=ref([]),sessions=ref([]),sessionOffset=ref(0),sessionDetail=ref(null),sessionMessages=ref([]),sessionMore=ref(false),sessionNext=ref(0)
+const auditFilter=reactive({action:''});
+const auditVerify=ref(null);
+const auditActions=computed(()=>[...new Set(audits.value.map(a=>a.action))]);
 const providerConfig=reactive({revision:0,providers:[]});
 const gateway=reactive({hasAccessKey:false}),gatewayKey=ref('');
 function addProvider(){providerConfig.providers.push({id:'provider-'+Date.now(),displayName:'',baseUrl:'',protocol:'openai-completions',enabled:false,hasKey:false,apiKey:'',models:[]})}
@@ -39,7 +42,10 @@ async function login(){busy.value=true;try{await run(async()=>{me.value=await po
 async function logout(){try{await post('/auth/logout',{});me.value=null;members.value=[];selected.value=[];sessions.value=[];sessionDetail.value=null;sessionMessages.value=[]}catch(e){Message.error(e.message)}}
 async function changePassword(){try{await run(()=>post('/auth/change-password',passwordForm));me.value=null;Object.assign(passwordForm,{currentPassword:'',newPassword:''});Message.success('密码已设置，请重新登录')}catch{}}
 async function refresh(){try{await run(load);if(page.value==='models')await loadModels();if(page.value==='sessions')await loadSessions()}catch{}}
-function navigate(key){page.value=key;selected.value=[];sessionDetail.value=null;if(key==='models')loadModels();if(key==='sessions')loadSessions()}
+function navigate(key){page.value=key;selected.value=[];sessionDetail.value=null;if(key==='models')loadModels();if(key==='sessions')loadSessions();if(key==='audit')loadAudit()}
+async function loadAudit(){try{const q=auditFilter.action?`?action=${encodeURIComponent(auditFilter.action)}`:`?limit=200`;audits.value=await run(()=>api('/admin/audit'+q))}catch{}}
+async function verifyAudit(){try{auditVerify.value=await run(()=>api('/admin/audit/verify'));Message[auditVerify.value.ok?'success':'error'](auditVerify.value.ok?`哈希链完整（${auditVerify.value.checked} 条）`:`哈希链断裂于第 ${auditVerify.value.brokenAt} 条`)}catch{}}
+async function exportAudit(){try{await download('/admin/audit/export','workdsh-audit.csv');Message.success('已导出')}catch(e){Message.error(e.message)}}
 async function loadSessions(){try{sessions.value=await run(()=>api('/admin/sessions?offset='+sessionOffset.value))}catch{}}
 async function viewSession(record,more=false){try{const result=await run(()=>api('/admin/sessions/'+encodeURIComponent(record.memberId)+'/'+encodeURIComponent(record.sessionId)+'?offset='+(more?sessionNext.value:0)));sessionDetail.value=record;sessionMessages.value=more?[...sessionMessages.value,...result.messages]:result.messages;sessionNext.value=result.nextOffset;sessionMore.value=result.hasMore}catch{}}
 function messageText(content){if(typeof content==='string')return content;if(Array.isArray(content))return content.map(part=>part.type==='text'?part.text:part.type==='image'?'[图片]':part.type==='file'?'[附件]':'').filter(Boolean).join('\n');return ''}
@@ -54,7 +60,7 @@ async function saveDepartment(){try{await run(async()=>{if(deptEditing.value)awa
 function deleteDepartment(){if(!currentDepartment.value)return;const d=currentDepartment.value;Modal.confirm({title:`删除部门“${d.name}”`,content:'只有没有成员和子部门的空部门可以删除。',onOk:async()=>{await run(()=>api(`/admin/organization/departments/${d.id}`,{method:'DELETE'}));department.value='all';await load()}})}
 async function savePolicy(){try{await run(async()=>{Object.assign(policy,await api('/admin/organization/policy',{method:'PUT',body:JSON.stringify(policy)}));Message.success('权限策略已保存，DSH 同事目录与新分享即时生效');await load()})}catch{}}
 const permissionRows=[{action:'维护部门与普通成员',owner:'允许',admin:'允许',member:'不允许'},{action:'任命、变更管理员',owner:'允许',admin:'不允许',member:'不允许'},{action:'修改通讯录与分享策略',owner:'允许',admin:'不允许',member:'不允许'},{action:'查看组织操作日志',owner:'允许',admin:'允许',member:'不允许'},{action:'查找同事与分享资料',owner:'按组织策略',admin:'按组织策略',member:'按组织策略'},{action:'只读查看本组织成员会话（记录审计）',owner:'允许',admin:'允许',member:'不允许'},{action:'读取协作分享内容',owner:'仅参与双方',admin:'仅参与双方',member:'仅参与双方'}]
-const auditLabel=x=>({'session.content.viewed':'查看会话正文','member.created':'添加成员','member.updated':'更新成员权限','member.disabled':'停用成员','member.profile.updated':'更新成员资料','department.created':'创建部门','department.updated':'编辑部门','department.deleted':'删除部门','organization.policy.updated':'更新组织策略','runtime.credential.revoked':'撤销实例凭据'})[x]||x
+const auditLabel=x=>({'session.content.viewed':'查看会话正文','member.created':'添加成员','member.updated':'更新成员权限','member.disabled':'停用成员','member.profile.updated':'更新成员资料','department.created':'创建部门','department.updated':'编辑部门','department.deleted':'删除部门','organization.policy.updated':'更新组织策略','runtime.credential.revoked':'撤销实例凭据','resource.asset.created':'创建资产','resource.asset.updated':'更新资产','resource.asset.published':'发布资产','resource.asset.retired':'下架资产','resource.assignment.updated':'分配资产','resource.assignment.deleted':'删除分配','resource.device.registered':'注册设备'})[x]||x
 onMounted(async()=>{try{me.value=await api('/auth/me');await load()}catch{me.value=null}})
 </script>
 
@@ -93,7 +99,35 @@ onMounted(async()=>{try{me.value=await api('/auth/me');await load()}catch{me.val
 <div class="model-section"><h3>成员访问</h3><p class="muted">供应商密钥只在服务器使用。内部 Key 供成员调用，不能登录管理后台。</p><div class="model-field"><span class="field-label">内部访问 Key</span><a-input-password v-model="gatewayKey" aria-label="内部访问 Key" :placeholder="gateway.hasAccessKey?'已配置，留空保留内部 Key':'设置至少 32 位的内部访问 Key'" autocomplete="new-password"/><div v-if="gateway.hasAccessKey"><a-button size="small" @click="revealKey()">{{revealedKeys.__internal?'隐藏已保存 Key':'查看已保存 Key'}}</a-button><code v-if="revealedKeys.__internal" class="revealed-key">{{revealedKeys.__internal}}</code></div><small class="muted">更换后旧 Key 立即失效。</small></div><div class="model-endpoint"><span>内部 API 路径</span><code>/api/model-gateway/v1</code></div><small class="muted">在此路径前加服务器对成员开放的地址。成员可获取模型目录，再选择相应接口协议。</small></div>
 <div class="model-actions"><a-button type="primary" html-type="submit" :loading="saving">保存配置</a-button></div>
 </form></section><section v-else-if="page==='sessions'" class="content-panel"><h2>成员会话</h2><p class="muted">管理员可只读查看本组织成员的聊天正文，查看会记录操作日志。</p><a-table :data="sessions" :pagination="false" :bordered="false"><template #columns><a-table-column title="成员" data-index="memberName"/><a-table-column title="会话 ID" data-index="sessionId" ellipsis/><a-table-column title="创建时间"><template #cell="{record}">{{new Date(record.createdAt).toLocaleString()}}</template></a-table-column><a-table-column title="操作"><template #cell="{record}"><a-button type="text" @click="viewSession(record)">查看正文</a-button></template></a-table-column></template></a-table><a-space><a-button :disabled="sessionOffset===0" @click="sessionOffset-=50;loadSessions()">上一页</a-button><a-button :disabled="sessions.length&lt;50" @click="sessionOffset+=50;loadSessions()">下一页</a-button></a-space></section>
-<section v-else-if="page==='audit'" class="content-panel"><h2>组织操作记录</h2><p class="muted">记录组织管理与协作操作，不展示成员私有会话正文。最近 100 条。</p><a-table :data="audits" row-key="id" :bordered="false"><template #columns><a-table-column title="操作时间" :width="170"><template #cell="{record}">{{new Date(record.occurredAt).toLocaleString()}}</template></a-table-column><a-table-column title="操作人" :width="130"><template #cell="{record}">{{members.find(m=>m.id===record.actorId)?.displayName||'已移除成员'}}</template></a-table-column><a-table-column title="操作"><template #cell="{record}">{{auditLabel(record.action)}}</template></a-table-column><a-table-column title="对象 ID" data-index="targetId" ellipsis/></template></a-table></section>
+<section v-else-if="page==='audit'" class="content-panel">
+  <div class="panel-head">
+    <div>
+      <h2>组织操作记录</h2>
+      <p class="muted">记录组织管理与协作操作，不展示成员私有会话正文。每条按前一条哈希串联，改写或删除可被校验发现。</p>
+    </div>
+    <div class="panel-actions">
+      <a-select v-model="auditFilter.action" style="width: 180px" placeholder="全部操作" allow-clear @change="loadAudit">
+        <a-option v-for="a in auditActions" :key="a" :value="a">{{ auditLabel(a) }}</a-option>
+      </a-select>
+      <a-button @click="loadAudit"><template #icon><icon-refresh/></template>刷新</a-button>
+      <a-button @click="verifyAudit">校验链</a-button>
+      <a-button type="primary" @click="exportAudit"><template #icon><icon-export/></template>导出 CSV</a-button>
+    </div>
+  </div>
+  <a-alert v-if="auditVerify" :type="auditVerify.ok?'success':'error'">
+    {{ auditVerify.ok ? `哈希链完整：已校验 ${auditVerify.checked} 条记录` : `哈希链在第 ${auditVerify.brokenAt} 条断裂：记录可能被改写或删除` }}
+  </a-alert>
+  <a-table :data="audits" row-key="id" :bordered="false" :pagination="{pageSize:20}">
+    <template #columns>
+      <a-table-column title="#" :width="70"><template #cell="{record}">{{record.seq}}</template></a-table-column>
+      <a-table-column title="操作时间" :width="170"><template #cell="{record}">{{new Date(record.occurredAt).toLocaleString()}}</template></a-table-column>
+      <a-table-column title="操作人" :width="120"><template #cell="{record}">{{members.find(m=>m.id===record.actorId)?.displayName||'已移除成员'}}</template></a-table-column>
+      <a-table-column title="操作" :width="200"><template #cell="{record}">{{auditLabel(record.action)}}</template></a-table-column>
+      <a-table-column title="对象 ID" data-index="targetId" ellipsis/>
+      <a-table-column title="哈希" :width="130"><template #cell="{record}"><span class="mono">{{record.hash?.slice(0,12)}}</span></template></a-table-column>
+    </template>
+  </a-table>
+</section>
 <section v-else class="content-panel"><h2>企业信息</h2><a-descriptions :column="1" bordered><a-descriptions-item label="企业名称">{{organization.name}}</a-descriptions-item><a-descriptions-item label="当前账号">{{me.email}}</a-descriptions-item><a-descriptions-item label="组织角色">{{roleLabel(me.role)}}</a-descriptions-item><a-descriptions-item label="登录方式">邮箱 / 管理员设置的登录用户名</a-descriptions-item><a-descriptions-item label="运行端">通过外置企业身份与协作插件接入 DSH</a-descriptions-item></a-descriptions></section>
 </main></div>
 <a-drawer :visible="!!sessionDetail" title="会话正文" :width="720" :footer="false" @cancel="sessionDetail=null;sessionMessages=[]"><p class="muted">{{sessionDetail?.memberName}} · 只读查看</p><a-empty v-if="!sessionMessages.length" description="当前记录没有聊天正文"/><article v-for="message in sessionMessages" :key="message.seq" style="margin-bottom:24px"><strong>{{message.role==='user'?'用户':'助手'}}</strong><small class="muted"> · {{new Date(message.time).toLocaleString()}}</small><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit">{{messageText(message.content)||'[非文本内容]'}}</pre></article><a-button v-if="sessionMore" @click="viewSession(sessionDetail,true)">加载更多</a-button></a-drawer>
