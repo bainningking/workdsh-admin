@@ -21,8 +21,10 @@ public class CollaborationController {
     private final JdbcTemplate db;
     private final AuthService auth;
     private final DatabaseDialect dialect;
+    private final AuditService auditLog;
 
-    public CollaborationController(JdbcTemplate db, AuthService auth, DatabaseDialect dialect) {
+    public CollaborationController(JdbcTemplate db, AuthService auth, DatabaseDialect dialect, AuditService auditLog) {
+        this.auditLog = auditLog;
         this.db = db;
         this.auth = auth;
         this.dialect = dialect;
@@ -268,7 +270,6 @@ public class CollaborationController {
     }
 
     private void audit(AuthService.Actor actor, String action, String id) {
-        db.update("insert into audit_events(id,organization_id,actor_id,action,target_id,occurred_at) values (?,?,?,?,?,?)",
-                UUID.randomUUID().toString(), actor.organizationId(), actor.id(), action, id, Timestamp.from(Instant.now()));
+        auditLog.record(actor, action, id);
     }
 }

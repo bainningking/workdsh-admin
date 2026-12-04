@@ -26,7 +26,11 @@ create table if not exists audit_events (
   actor_id varchar(36) not null,
   action varchar(80) not null,
   target_id varchar(36),
-  occurred_at timestamp not null
+  occurred_at timestamp not null,
+  occurred_ms bigint,
+  seq bigint,
+  prev_hash varchar(64),
+  hash varchar(64)
 );
 create table if not exists collaboration_handoffs (
   id varchar(36) primary key,
@@ -243,3 +247,12 @@ create table if not exists resource_installations (
  unique (organization_id, device_id, asset_id),
  foreign key (organization_id) references organizations(id)
 );
+
+
+-- Migration for MySQL databases created before the audit chain existed.
+alter table audit_events add column occurred_ms bigint null;
+alter table audit_events add column seq bigint null;
+alter table audit_events add column prev_hash varchar(64) null;
+alter table audit_events add column hash varchar(64) null;
+
+create unique index audit_events_org_seq on audit_events(organization_id, seq);

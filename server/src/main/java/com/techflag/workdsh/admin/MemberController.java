@@ -1,6 +1,5 @@
 package com.techflag.workdsh.admin;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -12,6 +11,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -22,8 +22,11 @@ import org.springframework.web.server.ResponseStatusException;
 public class MemberController {
     private final JdbcTemplate db;
     private final AuthService auth;
+    private final AuditService auditLog;
 
-    public MemberController(JdbcTemplate db, AuthService auth) { this.db = db; this.auth = auth; }
+    public MemberController(JdbcTemplate db, AuthService auth, AuditService auditLog) {
+        this.db = db; this.auth = auth; this.auditLog = auditLog;
+    }
 
     public record Member(String id, String email, String displayName, String role, boolean active,
                          boolean mustChangePassword, int revision) {}
@@ -31,7 +34,7 @@ public class MemberController {
                             @NotBlank String role) {}
     public record CreatedMember(Member member, String temporaryPassword) {}
     public record UpdateMember(String role, Boolean active, int expectedRevision) {}
-    public record Audit(String id, String actorId, String action, String targetId, Instant occurredAt) {}
+    public record Audit(String id, String actorId, String action, String targetId, long seq, String hash, Instant occurredAt) {}
 
     @GetMapping("/members")
     public List<Member> directory(@RequestHeader(value="Authorization", required=false) String bearer) {
@@ -106,13 +109,55 @@ public class MemberController {
     }
 
     @GetMapping("/admin/audit")
-    public List<Audit> auditList(@RequestHeader(value="Authorization", required=false) String bearer) {
+    public List<Audit> auditList(@RequestHeader(value="Authorization", required=false) String bearer,
+                                 @RequestParam(required=false) String action,
+                                 @RequestParam(required=false) String actorId,
+                                 @RequestParam(required=false) Long from,
+                                 @RequestParam(required=false) Long to,
+                                 @RequestParam(defaultValue="100") int limit) {
         var actor = auth.actor(bearer);
         auth.requireReady(actor);
         auth.requireAdmin(actor);
-        return db.query("select id,actor_id,action,target_id,occurred_at from audit_events where organization_id=? order by occurred_at desc limit 100",
-                (rs, n) -> new Audit(rs.getString("id"), rs.getString("actor_id"), rs.getString("action"),
-                        rs.getString("target_id"), rs.getTimestamp("occurred_at").toInstant()), actor.organizationId());
+        return auditLog.list(actor.organizationId(), action, actorId, from, to, limit).stream()
+                .map(event -> new Audit(event.id(), event.actorId(), event.action(), event.targetId(),
+                        event.seq(), event.hash(), event.occurredAt())).toList();
+    }
+
+    /** Recompute the hash chain so a deleted, reordered or edited event is detectable. */
+    @GetMapping("/admin/audit/verify")
+    public AuditService.Verification verifyAudit(@RequestHeader(value="Authorization", required=false) String bearer) {
+        var actor = auth.actor(bearer);
+        auth.requireReady(actor);
+        auth.requireAdmin(actor);
+        return auditLog.verify(actor.organizationId());
+    }
+
+    @GetMapping(value="/admin/audit/export", produces="text/csv;charset=UTF-8")
+    public ResponseEntity<String> exportAudit(@RequestHeader(value="Authorization", required=false) String bearer) {
+        var actor = auth.actor(bearer);
+        auth.requireReady(actor);
+        auth.requireAdmin(actor);
+        var names = new java.util.HashMap<String, String>();
+        db.query("select id,display_name from members where organization_id=?",
+                rs -> { names.put(rs.getString("id"), rs.getString("display_name")); }, actor.organizationId());
+        var csv = new StringBuilder("seq,occurredAt,actor,actorName,action,targetId,hash\n");
+        for (var event : auditLog.list(actor.organizationId(), null, null, null, null, 500)) {
+            csv.append(event.seq()).append(',')
+                    .append(event.occurredAt()).append(',')
+                    .append(csvCell(event.actorId())).append(',')
+                    .append(csvCell(names.getOrDefault(event.actorId(), ""))).append(',')
+                    .append(csvCell(event.action())).append(',')
+                    .append(csvCell(event.targetId())).append(',')
+                    .append(event.hash()).append('\n');
+        }
+        return ResponseEntity.ok().header("Content-Disposition", "attachment; filename=\"workdsh-audit.csv\"")
+                .header("Cache-Control", "no-store").body(csv.toString());
+    }
+
+    private static String csvCell(String value) {
+        if (value == null) return "";
+        return value.contains(",") || value.contains("\"") || value.contains("\n")
+                ? "\"" + value.replace("\"", "\"\"") + "\"" : value;
     }
 
     private List<Member> members(String org, boolean activeOnly) {
@@ -132,8 +177,6 @@ public class MemberController {
     }
 
     void audit(AuthService.Actor actor, String action, String targetId) {
-        db.update("insert into audit_events(id,organization_id,actor_id,action,target_id,occurred_at) values (?,?,?,?,?,?)",
-                UUID.randomUUID().toString(), actor.organizationId(), actor.id(), action, targetId,
-                Timestamp.from(Instant.now()));
+        auditLog.record(actor, action, targetId);
     }
 }
