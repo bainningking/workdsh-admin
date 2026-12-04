@@ -9,6 +9,8 @@ const me=ref(null),page=ref('members'),busy=ref(false),error=ref(''),members=ref
 const auditFilter=reactive({action:''});
 const auditVerify=ref(null);
 const auditActions=computed(()=>[...new Set(audits.value.map(a=>a.action))]);
+const permissionMatrix=ref([]);
+const permissionSaving=ref(false);
 const providerConfig=reactive({revision:0,providers:[]});
 const gateway=reactive({hasAccessKey:false}),gatewayKey=ref('');
 function addProvider(){providerConfig.providers.push({id:'provider-'+Date.now(),displayName:'',baseUrl:'',protocol:'openai-completions',enabled:false,hasKey:false,apiKey:'',models:[]})}
@@ -37,12 +39,15 @@ const filtered=computed(()=>members.value.filter(m=>{const p=profile(m.id),q=sea
 const currentDepartment=computed(()=>organization.value.departments.find(d=>d.id===department.value))
 const canEdit=m=>m.role!=='OWNER'&&(owner.value||m.role==='MEMBER')
 async function run(fn){error.value='';try{return await fn()}catch(e){error.value=e.message;Message.error(e.message);throw e}}
-async function load(){if(!me.value||me.value.mustChangePassword)return;if(!admin.value)return;const [m,o,a]=await Promise.all([api('/admin/members'),api('/admin/organization'),api('/admin/audit')]);members.value=m;organization.value=o;audits.value=a;Object.assign(policy,o.policy)}
+async function load(){if(!me.value||me.value.mustChangePassword)return;if(!admin.value)return;const [m,o,a,p]=await Promise.all([api('/admin/members'),api('/admin/organization'),api('/admin/audit'),api('/admin/permissions')]);members.value=m;organization.value=o;audits.value=a;permissionMatrix.value=p.rows;Object.assign(policy,o.policy)}
 async function login(){busy.value=true;try{await run(async()=>{me.value=await post('/auth/browser-login',loginForm);loginForm.password='';await load()})}catch{}finally{busy.value=false}}
 async function logout(){try{await post('/auth/logout',{});me.value=null;members.value=[];selected.value=[];sessions.value=[];sessionDetail.value=null;sessionMessages.value=[]}catch(e){Message.error(e.message)}}
 async function changePassword(){try{await run(()=>post('/auth/change-password',passwordForm));me.value=null;Object.assign(passwordForm,{currentPassword:'',newPassword:''});Message.success('密码已设置，请重新登录')}catch{}}
 async function refresh(){try{await run(load);if(page.value==='models')await loadModels();if(page.value==='sessions')await loadSessions()}catch{}}
-function navigate(key){page.value=key;selected.value=[];sessionDetail.value=null;if(key==='models')loadModels();if(key==='sessions')loadSessions();if(key==='audit')loadAudit()}
+function navigate(key){page.value=key;selected.value=[];sessionDetail.value=null;if(key==='models')loadModels();if(key==='sessions')loadSessions();if(key==='audit')loadAudit();if(key==='roles')loadPermissions()}
+const permissionLabel=x=>({'member.manage':'管理成员','department.manage':'管理部门','resource.manage':'能力分发','audit.view':'查看操作日志','session.view':'查看成员会话','policy.manage':'修改组织策略'})[x]||x;
+async function loadPermissions(){try{permissionMatrix.value=(await run(()=>api('/admin/permissions'))).rows}catch{}}
+async function savePermissions(){permissionSaving.value=true;try{await run(async()=>{const entries=permissionMatrix.value.flatMap(r=>[{role:'ADMIN',permission:r.permission,allowed:r.admin},{role:'MEMBER',permission:r.permission,allowed:r.member}]);permissionMatrix.value=(await api('/admin/permissions',{method:'PUT',body:JSON.stringify({entries,expectedRevision:0})})).rows;Message.success('权限矩阵已保存')})}catch{}finally{permissionSaving.value=false}}
 async function loadAudit(){try{const q=auditFilter.action?`?action=${encodeURIComponent(auditFilter.action)}`:`?limit=200`;audits.value=await run(()=>api('/admin/audit'+q))}catch{}}
 async function verifyAudit(){try{auditVerify.value=await run(()=>api('/admin/audit/verify'));Message[auditVerify.value.ok?'success':'error'](auditVerify.value.ok?`哈希链完整（${auditVerify.value.checked} 条）`:`哈希链断裂于第 ${auditVerify.value.brokenAt} 条`)}catch{}}
 async function exportAudit(){try{await download('/admin/audit/export','workdsh-audit.csv');Message.success('已导出')}catch(e){Message.error(e.message)}}
@@ -77,7 +82,40 @@ onMounted(async()=>{try{me.value=await api('/auth/me');await load()}catch{me.val
 <a-table :data="filtered" row-key="id" v-model:selected-keys="selected" :row-selection="{type:'checkbox',showCheckedAll:true}" :pagination="{pageSize:10,showTotal:true,showPageSize:true}" :bordered="false" :scroll="{x:840}" size="medium" stripe><template #columns><a-table-column title="姓名" :width="190"><template #cell="{record}"><div class="member-cell"><a-avatar :size="32" :class="record.active?'':'inactive-avatar'">{{record.displayName.slice(0,1)}}</a-avatar><div><strong>{{record.displayName}}</strong><small>{{profile(record.id).jobTitle||'—'}}</small></div><a-tag v-if="record.role==='OWNER'" size="small">所有者</a-tag></div></template></a-table-column><a-table-column title="部门" :width="110"><template #cell="{record}">{{departmentName(profile(record.id).departmentId)}}</template></a-table-column><a-table-column title="登录账号" :width="190"><template #cell="{record}"><div>{{profile(record.id).username||record.email}}</div><small class="muted" v-if="profile(record.id).username">{{record.email}}</small></template></a-table-column><a-table-column title="角色" :width="85"><template #cell="{record}">{{roleLabel(record.role)}}</template></a-table-column><a-table-column title="状态" :width="85"><template #cell="{record}"><span class="status-dot" :class="{disabled:!record.active}"></span>{{record.active?'已启用':'已停用'}}</template></a-table-column><a-table-column title="操作" :width="140" fixed="right"><template #cell="{record}"><a-button type="text" size="small" :disabled="!canEdit(record)" @click="openMember(record)">编辑</a-button><a-dropdown @select="()=>toggle(record)"><a-button type="text" size="small" :disabled="!canEdit(record)">更多<icon-down/></a-button><template #content><a-doption value="toggle">{{record.active?'停用成员':'启用成员'}}</a-doption></template></a-dropdown></template></a-table-column></template><template #empty><a-empty description="暂无符合条件的成员"/></template></a-table>
 </div></section></template>
 <template v-else-if="page==='overview'"><div class="stats"><section class="stat"><icon-user-group/><span>组织成员</span><strong>{{members.length}}</strong><small>{{members.filter(m=>m.active).length}} 人已启用</small></section><section class="stat"><icon-folder/><span>组织部门</span><strong>{{organization.departments.length}}</strong><small>按部门管理人员归属</small></section><section class="stat"><icon-safe/><span>管理员</span><strong>{{members.filter(m=>m.role!=='MEMBER').length}}</strong><small>含组织所有者</small></section></div><section class="content-panel"><h2>组织管理</h2><p class="muted">成员身份由企业服务统一管理，DSH 通过企业身份插件接入。</p><div class="quick-actions"><a-button @click="navigate('members')">管理组织架构</a-button><a-button @click="navigate('roles')">查看角色权限</a-button><a-button @click="navigate('visibility')">配置协作范围</a-button></div></section></template>
-<section v-else-if="page==='roles'" class="content-panel"><h2>组织角色与权限</h2><p class="muted">当前采用三个固定角色。管理员可只读查看本组织成员会话并记录审计；普通成员只能访问自己的会话。</p><a-table :data="permissionRows" :pagination="false" :bordered="false"><template #columns><a-table-column title="权限项" data-index="action"/><a-table-column title="所有者" data-index="owner"/><a-table-column title="管理员" data-index="admin"/><a-table-column title="普通成员" data-index="member"/></template></a-table><p class="muted">在组织架构中编辑成员角色。只有所有者可以任命或调整管理员。</p></section>
+<section v-else-if="page==='roles'" class="content-panel">
+  <div class="panel-head">
+    <div>
+      <h2>组织角色与权限</h2>
+      <p class="muted">角色仍为所有者 / 管理员 / 普通成员，但管理员与普通成员的能力可以按组织调整。所有者的权限不可修改。</p>
+    </div>
+    <div class="panel-actions">
+      <a-button @click="loadPermissions"><template #icon><icon-refresh/></template>刷新</a-button>
+      <a-button type="primary" :disabled="!owner" :loading="permissionSaving" @click="savePermissions">保存矩阵</a-button>
+    </div>
+  </div>
+  <a-table :data="permissionMatrix" :pagination="false" :bordered="false" row-key="permission">
+    <template #columns>
+      <a-table-column title="能力">
+        <template #cell="{record}">
+          <div>{{ permissionLabel(record.permission) }}</div>
+          <small class="muted mono">{{ record.permission }}</small>
+        </template>
+      </a-table-column>
+      <a-table-column title="所有者" :width="110">
+        <template #cell><a-tag color="arcoblue">允许</a-tag></template>
+      </a-table-column>
+      <a-table-column title="管理员" :width="130">
+        <template #cell="{record}"><a-switch v-model="record.admin" :disabled="!owner" /></template>
+      </a-table-column>
+      <a-table-column title="普通成员" :width="130">
+        <template #cell="{record}"><a-switch v-model="record.member" :disabled="!owner" /></template>
+      </a-table-column>
+    </template>
+  </a-table>
+  <a-alert style="margin-top:16px">
+    任命或调整管理员始终只有所有者可以操作；权限矩阵只决定管理员能做什么。未修改的项沿用默认值：管理员可管理成员、部门与能力分发，可查看审计与成员会话；普通成员无后台权限。
+  </a-alert>
+</section>
 <section v-else-if="page==='visibility'" class="content-panel policy-panel"><h2>通讯录与协作范围</h2><p class="muted">影响 DSH 会话中 @ 同事目录及新的分享请求，由服务端执行。</p><div class="policy-row"><div><h3>同事可见范围</h3><p>选择成员能查找到哪些同事</p></div><a-radio-group v-model="policy.directoryScope" :disabled="!owner"><a-radio value="ORGANIZATION">全组织成员</a-radio><a-radio value="DEPARTMENT">仅同部门成员</a-radio></a-radio-group></div><div class="policy-row"><div><h3>允许新的协作分享</h3><p>关闭后不能创建新分享；已有分享仍仅双方可查看</p></div><a-switch v-model="policy.sharingEnabled" :disabled="!owner"/></div><a-alert>同部门按主部门判断，不包含子部门；未分配部门的成员互相可见。停用成员立即从通讯录移除。</a-alert><div class="policy-footer"><a-button type="primary" :disabled="!owner" @click="savePolicy">保存策略</a-button><span class="muted">仅组织所有者可修改</span></div></section>
 <resources-page v-else-if="page==='resources'" :members="members" :departments="organization.departments"/><devices-page v-else-if="page==='devices'"/><section v-else-if="page==='models'" class="content-panel model-panel">
 <div class="provider-heading"><div><h2>企业模型 API</h2><p class="muted">管理公司模型接口。成员通过 DSH 官方「自定义模型 API」连接内部接口。</p></div><a-button @click="addProvider">添加接口</a-button></div>
