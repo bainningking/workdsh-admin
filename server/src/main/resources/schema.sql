@@ -186,6 +186,12 @@ create table if not exists resource_assets (
  status varchar(16) not null default 'DRAFT',
  revision int not null default 1,
  created_by varchar(36),
+ submitted_by varchar(36),
+ changelog varchar(1024),
+ review_note varchar(512),
+ reviewed_by varchar(36),
+ reviewed_at bigint,
+ supersedes varchar(36),
  created_at bigint not null,
  updated_at bigint not null,
  unique (organization_id, kind, name, version),
@@ -249,3 +255,11 @@ create table if not exists organization_role_permissions (
  primary key (organization_id, role, permission),
  foreign key (organization_id) references organizations(id)
 );
+
+-- Marketplace columns for organizations created before submissions existed.
+alter table resource_assets add column if not exists submitted_by varchar(36);
+alter table resource_assets add column if not exists changelog varchar(1024);
+alter table resource_assets add column if not exists review_note varchar(512);
+alter table resource_assets add column if not exists reviewed_by varchar(36);
+alter table resource_assets add column if not exists reviewed_at bigint;
+alter table resource_assets add column if not exists supersedes varchar(36);

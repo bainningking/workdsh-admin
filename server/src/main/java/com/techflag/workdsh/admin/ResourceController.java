@@ -56,11 +56,17 @@ public class ResourceController {
 
     public record AssetView(String id, String kind, String name, String description, String version,
                             String manifest, String checksum, String status, int revision,
-                            long createdAt, long updatedAt) {}
+                            String submittedBy, String changelog, String reviewNote, String reviewedBy,
+                            Long reviewedAt, String supersedes, long createdAt, long updatedAt) {}
     public record AssetDetail(AssetView asset, String payload) {}
     public record AssetInput(@NotBlank String kind, @NotBlank @Size(max = 128) String name,
                              @Size(max = 512) String description, @NotBlank @Size(max = 64) String version,
                              @NotBlank String manifest, @NotBlank String payload, int expectedRevision) {}
+    public record SubmissionInput(@NotBlank String kind, @NotBlank @Size(max = 128) String name,
+                                  @Size(max = 512) String description, @NotBlank @Size(max = 64) String version,
+                                  @Size(max = 1024) String changelog, @NotBlank String manifest,
+                                  @NotBlank String payload, int expectedRevision) {}
+    public record ReviewInput(@Size(max = 512) String note) {}
     public record AssignmentView(String id, String assetId, String assetName, String kind,
                                  String subjectType, String subjectId, String policy, long createdAt) {}
     public record AssignmentInput(@NotBlank String assetId, @NotBlank String subjectType,
@@ -151,8 +157,16 @@ public class ResourceController {
                              @PathVariable String id) {
         var actor = admin(bearer);
         var current = assetView(actor.organizationId(), id);
-        db.update("update resource_assets set status='PUBLISHED',revision=revision+1,updated_at=? where organization_id=? and id=? and revision=?",
-                System.currentTimeMillis(), actor.organizationId(), id, current.revision());
+        if ("PUBLISHED".equals(current.status())) return current;
+        long now = System.currentTimeMillis();
+        // Direct publication follows the same versioning rule as an approved submission.
+        var previous = db.query("select id from resource_assets where organization_id=? and kind=? and name=? and status='PUBLISHED' and id<>? order by updated_at desc limit 1",
+                (rs, n) -> rs.getString("id"), actor.organizationId(), current.kind(), current.name(), id)
+                .stream().findFirst().orElse(null);
+        db.update("update resource_assets set status='RETIRED',revision=revision+1,updated_at=? where organization_id=? and kind=? and name=? and status='PUBLISHED' and id<>?",
+                now, actor.organizationId(), current.kind(), current.name(), id);
+        db.update("update resource_assets set status='PUBLISHED',supersedes=coalesce(supersedes,?),revision=revision+1,updated_at=? where organization_id=? and id=? and revision=?",
+                previous, now, actor.organizationId(), id, current.revision());
         members.audit(actor, "resource.asset.published", id);
         return assetView(actor.organizationId(), id);
     }
@@ -252,6 +266,150 @@ public class ResourceController {
     }
 
     // --------------------------------------------------------------- member
+
+    // ------------------------------------------------------- marketplace
+
+    @PostMapping("/member/resources/submissions")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public AssetView submitNew(@RequestHeader(value = "Authorization", required = false) String bearer,
+                               @Valid @RequestBody SubmissionInput input) {
+        var actor = member(bearer);
+        validate(new AssetInput(input.kind(), input.name(), input.description(), input.version(),
+                input.manifest(), input.payload(), 0));
+        String id = UUID.randomUUID().toString();
+        long now = System.currentTimeMillis();
+        try {
+            db.update("insert into resource_assets(id,organization_id,kind,name,description,version,manifest_json,payload_json,checksum,status,revision,created_by,submitted_by,changelog,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    id, actor.organizationId(), input.kind(), input.name().trim(), blank(input.description()),
+                    input.version().trim(), input.manifest(), input.payload(), checksum(input.payload()),
+                    "DRAFT", 1, actor.id(), actor.id(), blank(input.changelog()), now, now);
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "同名同版本的资产已存在");
+        }
+        members.audit(actor, "resource.submission.created", id);
+        return assetView(actor.organizationId(), id);
+    }
+
+    @GetMapping("/member/resources/submissions")
+    public List<AssetView> mySubmissions(@RequestHeader(value = "Authorization", required = false) String bearer) {
+        var actor = member(bearer);
+        return db.query("select * from resource_assets where organization_id=? and submitted_by=? order by updated_at desc",
+                (rs, n) -> asset(rs), actor.organizationId(), actor.id());
+    }
+
+    @PutMapping("/member/resources/submissions/{id}")
+    @Transactional
+    public AssetView editSubmission(@RequestHeader(value = "Authorization", required = false) String bearer,
+                                    @PathVariable String id, @Valid @RequestBody SubmissionInput input) {
+        var actor = member(bearer);
+        var current = ownedSubmission(actor, id);
+        if (!List.of("DRAFT", "REJECTED").contains(current.status())) {
+            throw bad("已提交或已发布的版本不可编辑，请新建版本");
+        }
+        validate(new AssetInput(input.kind(), input.name(), input.description(), input.version(),
+                input.manifest(), input.payload(), input.expectedRevision()));
+        if (db.update("update resource_assets set kind=?,name=?,description=?,version=?,manifest_json=?,payload_json=?,checksum=?,changelog=?,revision=revision+1,updated_at=? where organization_id=? and id=? and revision=?",
+                input.kind(), input.name().trim(), blank(input.description()), input.version().trim(),
+                input.manifest(), input.payload(), checksum(input.payload()), blank(input.changelog()),
+                System.currentTimeMillis(), actor.organizationId(), id, input.expectedRevision()) != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "数据已变化，请刷新后重试");
+        }
+        members.audit(actor, "resource.submission.updated", id);
+        return assetView(actor.organizationId(), id);
+    }
+
+    @PostMapping("/member/resources/submissions/{id}/submit")
+    @Transactional
+    public AssetView submitForReview(@RequestHeader(value = "Authorization", required = false) String bearer,
+                                     @PathVariable String id) {
+        var actor = member(bearer);
+        var current = ownedSubmission(actor, id);
+        if (!List.of("DRAFT", "REJECTED").contains(current.status())) throw bad("当前状态不能提交审核");
+        db.update("update resource_assets set status='SUBMITTED',review_note=null,revision=revision+1,updated_at=? where organization_id=? and id=? and revision=?",
+                System.currentTimeMillis(), actor.organizationId(), id, current.revision());
+        members.audit(actor, "resource.submission.submitted", id);
+        return assetView(actor.organizationId(), id);
+    }
+
+    @PostMapping("/member/resources/submissions/{id}/withdraw")
+    @Transactional
+    public AssetView withdrawSubmission(@RequestHeader(value = "Authorization", required = false) String bearer,
+                                        @PathVariable String id) {
+        var actor = member(bearer);
+        var current = ownedSubmission(actor, id);
+        if (!"SUBMITTED".equals(current.status())) throw bad("只有待审核的提交可以撤回");
+        db.update("update resource_assets set status='DRAFT',revision=revision+1,updated_at=? where organization_id=? and id=? and revision=?",
+                System.currentTimeMillis(), actor.organizationId(), id, current.revision());
+        members.audit(actor, "resource.submission.withdrawn", id);
+        return assetView(actor.organizationId(), id);
+    }
+
+    /** Review queue: every submitted version, newest first. */
+    @GetMapping("/admin/resources/reviews")
+    public List<AssetView> reviews(@RequestHeader(value = "Authorization", required = false) String bearer,
+                                   @RequestParam(defaultValue = "SUBMITTED") String state) {
+        var actor = admin(bearer);
+        if ("ALL".equals(state)) {
+            return db.query("select * from resource_assets where organization_id=? and submitted_by is not null order by updated_at desc",
+                    (rs, n) -> asset(rs), actor.organizationId());
+        }
+        if (!"SUBMITTED".equals(state)) throw bad("state 必须是 SUBMITTED 或 ALL");
+        return db.query("select * from resource_assets where organization_id=? and status='SUBMITTED' order by updated_at asc",
+                (rs, n) -> asset(rs), actor.organizationId());
+    }
+
+    @PostMapping("/admin/resources/reviews/{id}/approve")
+    @Transactional
+    public AssetView approve(@RequestHeader(value = "Authorization", required = false) String bearer,
+                             @PathVariable String id, @RequestBody(required = false) ReviewInput input) {
+        var actor = admin(bearer);
+        var current = assetView(actor.organizationId(), id);
+        if (!"SUBMITTED".equals(current.status())) throw bad("只有待审核的提交可以批准");
+        long now = System.currentTimeMillis();
+        // A new approved version supersedes every currently published version of the same asset.
+        var previous = db.query("select id from resource_assets where organization_id=? and kind=? and name=? and status='PUBLISHED' and id<>? order by updated_at desc limit 1",
+                (rs, n) -> rs.getString("id"), actor.organizationId(), current.kind(), current.name(), id)
+                .stream().findFirst().orElse(null);
+        db.update("update resource_assets set status='RETIRED',revision=revision+1,updated_at=? where organization_id=? and kind=? and name=? and status='PUBLISHED' and id<>?",
+                now, actor.organizationId(), current.kind(), current.name(), id);
+        db.update("update resource_assets set status='PUBLISHED',review_note=?,reviewed_by=?,reviewed_at=?,supersedes=coalesce(supersedes,?),revision=revision+1,updated_at=? where organization_id=? and id=?",
+                input == null ? null : blank(input.note()), actor.id(), now, previous, now, actor.organizationId(), id);
+        members.audit(actor, "resource.submission.approved", id);
+        return assetView(actor.organizationId(), id);
+    }
+
+    @PostMapping("/admin/resources/reviews/{id}/reject")
+    @Transactional
+    public AssetView reject(@RequestHeader(value = "Authorization", required = false) String bearer,
+                            @PathVariable String id, @RequestBody(required = false) ReviewInput input) {
+        var actor = admin(bearer);
+        var current = assetView(actor.organizationId(), id);
+        if (!"SUBMITTED".equals(current.status())) throw bad("只有待审核的提交可以驳回");
+        db.update("update resource_assets set status='REJECTED',review_note=?,reviewed_by=?,reviewed_at=?,revision=revision+1,updated_at=? where organization_id=? and id=?",
+                input == null ? null : blank(input.note()), actor.id(), System.currentTimeMillis(),
+                System.currentTimeMillis(), actor.organizationId(), id);
+        members.audit(actor, "resource.submission.rejected", id);
+        return assetView(actor.organizationId(), id);
+    }
+
+    /** Version history of one logical asset (same kind and name). */
+    @GetMapping("/admin/resources/assets/{id}/versions")
+    public List<AssetView> versions(@RequestHeader(value = "Authorization", required = false) String bearer,
+                                    @PathVariable String id) {
+        var actor = admin(bearer);
+        var asset = assetView(actor.organizationId(), id);
+        return db.query("select * from resource_assets where organization_id=? and kind=? and name=? order by created_at desc",
+                (rs, n) -> asset(rs), actor.organizationId(), asset.kind(), asset.name());
+    }
+
+    private AssetView ownedSubmission(AuthService.Actor actor, String id) {
+        var current = assetView(actor.organizationId(), id);
+        if (current.submittedBy() == null || !current.submittedBy().equals(actor.id())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能修改自己提交的资产");
+        }
+        return current;
+    }
 
     @GetMapping("/member/resources")
     public Bundle bundle(@RequestHeader(value = "Authorization", required = false) String bearer) {
@@ -431,10 +589,14 @@ public class ResourceController {
     }
 
     private static AssetView asset(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Object reviewedRaw = rs.getObject("reviewed_at");
+        Long reviewed = reviewedRaw == null ? null : ((Number) reviewedRaw).longValue();
         return new AssetView(rs.getString("id"), rs.getString("kind"), rs.getString("name"),
                 rs.getString("description"), rs.getString("version"), rs.getString("manifest_json"),
                 rs.getString("checksum"), rs.getString("status"), rs.getInt("revision"),
-                rs.getLong("created_at"), rs.getLong("updated_at"));
+                rs.getString("submitted_by"), rs.getString("changelog"), rs.getString("review_note"),
+                rs.getString("reviewed_by"), reviewed,
+                rs.getString("supersedes"), rs.getLong("created_at"), rs.getLong("updated_at"));
     }
 
     private AssignmentView assignments(AuthService.Actor actor, String id) {
