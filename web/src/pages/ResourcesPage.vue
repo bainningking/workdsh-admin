@@ -18,14 +18,17 @@ const assignModal = ref(false)
 const editing = ref(null)
 const saving = ref(false)
 const assignTarget = ref(null)
+const versions = ref([])
+const versionsOpen = ref(false)
+const versionsTitle = ref('')
 
 const form = reactive({ kind: 'SKILL', name: '', version: '1.0.0', description: '', manifest: '{\n  \"entry\": \"SKILL.md\"\n}', payload: '{\n  \"files\": {}\n}', expectedRevision: 0 })
 const assignForm = reactive({ subjectType: 'ORGANIZATION', subjectId: '', policy: 'OPTIONAL' })
 
 const kindLabel = kind => ({ SKILL: '技能', EXPERT: '专家', CONNECTOR: '连接器' })[kind] || kind
-const statusLabel = status => ({ DRAFT: '草稿', PUBLISHED: '已发布', RETIRED: '已下架' })[status] || status
+const statusLabel = status => ({ DRAFT: '草稿', SUBMITTED: '待审核', PUBLISHED: '已发布', REJECTED: '已驳回', RETIRED: '已下架' })[status] || status
 const policyLabel = policy => ({ REQUIRED: '必装', OPTIONAL: '可选', BLOCKED: '禁用' })[policy] || policy
-const statusColor = status => ({ DRAFT: 'gray', PUBLISHED: 'green', RETIRED: 'orange' })[status] || 'gray'
+const statusColor = status => ({ DRAFT: 'gray', SUBMITTED: 'orange', PUBLISHED: 'green', REJECTED: 'red', RETIRED: 'gray' })[status] || 'gray'
 const policyColor = policy => ({ REQUIRED: 'arcoblue', OPTIONAL: 'green', BLOCKED: 'red' })[policy] || 'gray'
 
 const filtered = computed(() => kindFilter.value ? assets.value.filter(a => a.kind === kindFilter.value) : assets.value)
@@ -139,6 +142,13 @@ async function removeAssignment(row) {
   })
 }
 
+async function openVersions(asset) {
+  versionsTitle.value = asset.name
+  versions.value = []
+  versionsOpen.value = true
+  try { versions.value = await api(`/admin/resources/assets/${encodeURIComponent(asset.id)}/versions`) } catch {}
+}
+
 onMounted(load)
 </script>
 
@@ -184,6 +194,7 @@ onMounted(load)
               <a-button type="text" size="small" :disabled="record.status === 'PUBLISHED'" @click="openAsset(record)">编辑</a-button>
               <a-button type="text" size="small" :disabled="record.status !== 'DRAFT'" @click="publish(record)">发布</a-button>
               <a-button type="text" size="small" :disabled="record.status !== 'PUBLISHED'" @click="openAssign(record)">分配</a-button>
+              <a-button type="text" size="small" @click="openVersions(record)">版本</a-button>
               <a-button type="text" size="small" status="danger" :disabled="record.status === 'RETIRED'" @click="retire(record)">下架</a-button>
             </a-space>
           </template>
@@ -243,6 +254,24 @@ onMounted(load)
       </a-form-item>
     </a-form>
   </a-modal>
+
+  <a-drawer v-model:visible="versionsOpen" :width="760" :title="`版本历史 · ${versionsTitle}`" :footer="false">
+    <a-table :data="versions" row-key="id" :pagination="false" :bordered="false">
+      <template #columns>
+        <a-table-column title="版本" data-index="version" :width="100" />
+        <a-table-column title="状态" :width="100">
+          <template #cell="{ record }"><a-badge :status="statusColor(record.status)" :text="statusLabel(record.status)" /></template>
+        </a-table-column>
+        <a-table-column title="变更说明" data-index="changelog" ellipsis />
+        <a-table-column title="创建时间" :width="170">
+          <template #cell="{ record }">{{ new Date(record.createdAt).toLocaleString() }}</template>
+        </a-table-column>
+        <a-table-column title="取代" :width="120">
+          <template #cell="{ record }"><span class="mono muted">{{ record.supersedes ? record.supersedes.slice(0, 8) : '—' }}</span></template>
+        </a-table-column>
+      </template>
+    </a-table>
+  </a-drawer>
 
   <a-modal v-model:visible="assignModal" title="分配资产" :mask-closable="false" @ok="saveAssign" :confirm-loading="saving" ok-text="保存">
     <a-form :model="assignForm" layout="vertical">
