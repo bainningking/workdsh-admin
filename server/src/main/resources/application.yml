@@ -7,21 +7,21 @@ spring:
       max-file-size: 12MB
       max-request-size: 13MB
   datasource:
-    url: ${JDBC_URL:jdbc:h2:file:./data/workdsh-admin;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE}
+    url: ${JDBC_URL:jdbc:h2:file:./data/sfwork-admin;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE}
     username: ${JDBC_USER:sa}
     password: ${JDBC_PASSWORD:}
   sql:
     init:
       mode: always
-workdsh:
+sfwork:
   web:
-    origin: ${WORKDSH_ADMIN_WEB_ORIGIN:http://127.0.0.1:18891}
+    origin: ${SFWORK_ADMIN_WEB_ORIGIN:http://127.0.0.1:18891}
   bootstrap:
-    admin-email: ${WORKDSH_BOOTSTRAP_ADMIN_EMAIL:}
-    admin-password: ${WORKDSH_BOOTSTRAP_ADMIN_PASSWORD:}
-    organization-name: ${WORKDSH_ORGANIZATION_NAME:WorkDSH 企业}
+    admin-email: ${SFWORK_BOOTSTRAP_ADMIN_EMAIL:}
+    admin-password: ${SFWORK_BOOTSTRAP_ADMIN_PASSWORD:}
+    organization-name: ${SFWORK_ORGANIZATION_NAME:SFWork 企业}
 
 
   secrets:
-    encryption-key: ${WORKDSH_SECRETS_ENCRYPTION_KEY:}
-    service-key: ${WORKDSH_SECRETS_SERVICE_KEY:}
+    encryption-key: ${SFWORK_SECRETS_ENCRYPTION_KEY:}
+    service-key: ${SFWORK_SECRETS_SERVICE_KEY:}

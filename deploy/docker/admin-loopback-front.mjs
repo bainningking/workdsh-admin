@@ -19,12 +19,12 @@ export function createAdminFront({origin,backend,backendOrigin,ca}) {
   const headers={...req.headers,host:backend.host};
   for(const key of ['proxy-authorization','x-forwarded-for','x-forwarded-host','x-forwarded-proto'])delete headers[key];
   if(model){delete headers.cookie;delete headers.origin;}
-  else{delete headers.authorization;delete headers['x-api-key'];headers.cookie=(req.headers.cookie??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('workdsh-admin-session=')).join('; ');if(headers.origin)headers.origin=trustedOrigin.origin;}
+  else{delete headers.authorization;delete headers['x-api-key'];headers.cookie=(req.headers.cookie??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('sfwork-admin-session=')).join('; ');if(headers.origin)headers.origin=trustedOrigin.origin;}
   const upstream=request(new URL(url.pathname+url.search,backend),{method:req.method,headers,ca},reply=>{res.writeHead(reply.statusCode,{...reply.headers,'cache-control':'no-store'});reply.pipe(res);});
   upstream.setTimeout(15000,()=>upstream.destroy());upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});res.on('close',()=>upstream.destroy());req.pipe(upstream);
  });
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
- const origin=new URL(process.env.WORKDSH_ADMIN_FRONT_ORIGIN);
- createAdminFront({origin,backend:process.env.WORKDSH_ADMIN_BACKEND,backendOrigin:process.env.WORKDSH_ADMIN_BACKEND_ORIGIN}).listen(Number(origin.port||80),'0.0.0.0');
+ const origin=new URL(process.env.SFWORK_ADMIN_FRONT_ORIGIN);
+ createAdminFront({origin,backend:process.env.SFWORK_ADMIN_BACKEND,backendOrigin:process.env.SFWORK_ADMIN_BACKEND_ORIGIN}).listen(Number(origin.port||80),'0.0.0.0');
 }

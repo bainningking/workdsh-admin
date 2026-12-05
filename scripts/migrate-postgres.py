@@ -12,13 +12,13 @@ parts = [r'''\set ON_ERROR_STOP on
 BEGIN;
 SELECT pg_advisory_xact_lock(1869373293, 1);
 DO $$ BEGIN
- IF to_regclass('public.workdsh_schema_history') IS NULL AND EXISTS (
+ IF to_regclass('public.sfwork_schema_history') IS NULL AND EXISTS (
    SELECT 1 FROM pg_tables WHERE schemaname='public'
  ) THEN
    RAISE EXCEPTION 'Existing unversioned database requires reviewed baseline; automatic adoption refused';
  END IF;
 END $$;
-CREATE TABLE IF NOT EXISTS public.workdsh_schema_history (
+CREATE TABLE IF NOT EXISTS public.sfwork_schema_history (
  version integer PRIMARY KEY, filename text NOT NULL, sha256 varchar(64) NOT NULL,
  installed_at timestamptz NOT NULL DEFAULT now()
 );
@@ -28,14 +28,14 @@ for file in sorted((root/'deploy/postgres/migrations').glob('V[0-9][0-9][0-9]__*
     digest = hashlib.sha256(file.read_bytes()).hexdigest()
     assert "'" not in file.name
     parts.append(f"""DO $$ BEGIN
- IF EXISTS (SELECT 1 FROM public.workdsh_schema_history WHERE version={version} AND (sha256<>'{digest}' OR filename<>'{file.name}')) THEN
+ IF EXISTS (SELECT 1 FROM public.sfwork_schema_history WHERE version={version} AND (sha256<>'{digest}' OR filename<>'{file.name}')) THEN
   RAISE EXCEPTION 'Applied migration {version} checksum differs; migration refused';
  END IF;
 END $$;
-SELECT NOT EXISTS (SELECT 1 FROM public.workdsh_schema_history WHERE version={version}) AS apply_migration \\gset
+SELECT NOT EXISTS (SELECT 1 FROM public.sfwork_schema_history WHERE version={version}) AS apply_migration \\gset
 \\if :apply_migration
 {file.read_text()}
-INSERT INTO public.workdsh_schema_history(version,filename,sha256) VALUES ({version},'{file.name}','{digest}');
+INSERT INTO public.sfwork_schema_history(version,filename,sha256) VALUES ({version},'{file.name}','{digest}');
 \\endif
 """)
 parts.append('COMMIT;\n')

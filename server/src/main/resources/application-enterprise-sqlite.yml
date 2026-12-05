@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: ${JDBC_URL:jdbc:sqlite:./data/workdsh-enterprise.sqlite}
+    url: ${JDBC_URL:jdbc:sqlite:./data/sfwork-enterprise.sqlite}
     driver-class-name: org.sqlite.JDBC
     hikari:
       maximum-pool-size: 1
@@ -9,4 +9,4 @@ spring:
     init:
       mode: always
       schema-locations: classpath:schema-sqlite.sql
-workdsh:
+sfwork:

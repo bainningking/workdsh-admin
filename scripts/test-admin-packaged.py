@@ -12,11 +12,11 @@ def smoke(java, jar, web, log):
     email, password = 'packaged-smoke@example.test', 'PackagedSmokeFixture123!'
     # Ambient credentials and JVM hooks must not enter the isolated test process.
     env = {name: os.environ[name] for name in ['PATH', 'LANG', 'LC_ALL', 'TZ', 'SYSTEMROOT'] if name in os.environ}
-    with tempfile.TemporaryDirectory(prefix='workdsh-admin-packaged-') as directory, log.open('w') as output:
+    with tempfile.TemporaryDirectory(prefix='sfwork-admin-packaged-') as directory, log.open('w') as output:
         process = subprocess.Popen([java, '-jar', str(jar), f'--server.port={port}', '--server.address=127.0.0.1',
             '--spring.datasource.url=jdbc:h2:mem:packaged-smoke;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1',
-            f'--workdsh.web.origin={origin}', f'--workdsh.bootstrap.admin-email={email}',
-            f'--workdsh.bootstrap.admin-password={password}',
+            f'--sfwork.web.origin={origin}', f'--sfwork.bootstrap.admin-email={email}',
+            f'--sfwork.bootstrap.admin-password={password}',
             f'--spring.web.resources.static-locations=file:{web}/'], cwd=directory, env=env,
             stdout=output, stderr=subprocess.STDOUT)
         def request(path, method='GET', body=None, authorization=None):
@@ -63,9 +63,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--java', default=shutil.which('java'))
     parser.add_argument('--release-root', type=pathlib.Path)
-    parser.add_argument('--log', type=pathlib.Path, default=pathlib.Path(tempfile.gettempdir())/'workdsh-admin-packaged-smoke.log')
+    parser.add_argument('--log', type=pathlib.Path, default=pathlib.Path(tempfile.gettempdir())/'sfwork-admin-packaged-smoke.log')
     args = parser.parse_args()
     if not args.java: raise ValueError('Java 17+ is required')
     base = args.release_root.resolve() if args.release_root else ROOT
-    jar = base/'server/workdsh-admin-server.jar' if args.release_root else base/'server/target/workdsh-admin-server-0.1.0-SNAPSHOT.jar'
+    jar = base/'server/sfwork-admin-server.jar' if args.release_root else base/'server/target/sfwork-admin-server-0.1.0-SNAPSHOT.jar'
     print(json.dumps(smoke(args.java, jar, base/'web/dist', args.log)))

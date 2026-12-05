@@ -8,4 +8,4 @@ spring:
   sql:
     init:
       mode: never
-workdsh:
+sfwork:

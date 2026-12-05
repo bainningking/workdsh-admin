@@ -1,9 +1,9 @@
 """Closed-list admin delivery; Agent execution belongs to Desktop, not this server."""
 import argparse, hashlib, json, pathlib, zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-KIND = 'workdsh-admin-server-candidate'
+KIND = 'sfwork-admin-server-candidate'
 FIXED = {
-    'server/workdsh-admin-server.jar': 'server/target/workdsh-admin-server-0.1.0-SNAPSHOT.jar',
+    'server/sfwork-admin-server.jar': 'server/target/sfwork-admin-server-0.1.0-SNAPSHOT.jar',
     'deploy/docker/Admin.Dockerfile': 'deploy/docker/Admin.Dockerfile',
     'deploy/docker/AdminFront.Dockerfile': 'deploy/docker/AdminFront.Dockerfile',
     'deploy/docker/admin-loopback-front.mjs': 'deploy/docker/admin-loopback-front.mjs',
